@@ -314,3 +314,19 @@ describe('coupon and referral validation',()=>{
     expect(response.body.valid).toBe(true);
   });
 });
+
+
+describe('media upload abuse controls',()=>{
+  it('limits customer review-video uploads to three attempts per 15-minute window',async()=>{
+    const authorization={Authorization:`Bearer ${tokenFor('Customer')}`};
+    for(let attempt=0;attempt<3;attempt+=1){
+      const response=await request(app).post('/api/upload/review-video').set(authorization);
+      expect(response.status).toBe(400);
+      expect(response.body.message).toBe('Video is required');
+    }
+    const blocked=await request(app).post('/api/upload/review-video').set(authorization);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.message).toBe('Too many review-video uploads. Try again later.');
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+  });
+});
