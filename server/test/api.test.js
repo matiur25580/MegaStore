@@ -1,7 +1,7 @@
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-jwt-secret';
 
-jest.mock('../src/models/User', () => ({ findOne: jest.fn(), create: jest.fn(), countDocuments: jest.fn() }));
+jest.mock('../src/models/User', () => ({ findOne: jest.fn(), findById: jest.fn(), create: jest.fn(), countDocuments: jest.fn() }));
 jest.mock('../src/models/Otp', () => ({ findOne: jest.fn(), create: jest.fn(), deleteMany: jest.fn() }));
 jest.mock('../src/models/Product', () => ({
   countDocuments: jest.fn(), find: jest.fn(), findById: jest.fn(), create: jest.fn(),
@@ -25,7 +25,10 @@ const Coupon = require('../src/models/Coupon');
 
 const productId = '507f1f77bcf86cd799439011';
 const productBody = { name:'Phone', category:'Mobile', price:100, stock:5 };
-const tokenFor = role => jwt.sign({ id:productId, role, email:'shopper@example.com' },process.env.JWT_SECRET);
+const tokenFor = role => {
+  User.findById.mockResolvedValue({ _id:productId, role, tokenVersion:0 });
+  return jwt.sign({ id:productId, role, email:'shopper@example.com', tokenVersion:0 },process.env.JWT_SECRET);
+};
 const makeQuery = result => ({
   sort(){return this;},
   skip(){return this;},
@@ -36,6 +39,7 @@ const otpHash = (otp,email,role,purpose) => crypto.createHmac('sha256',process.e
 beforeEach(()=>{
   jest.clearAllMocks();
   User.findOne.mockResolvedValue(null);
+  User.findById.mockResolvedValue(null);
   User.countDocuments.mockResolvedValue(0);
   Otp.findOne.mockResolvedValue(null);
   Otp.deleteMany.mockResolvedValue({});
@@ -126,6 +130,34 @@ describe('authentication',()=>{
     const response=await request(app).post('/api/auth/login').send({emailOrId:'shopper@example.com',password:'StrongPass1',role:'Customer'});
     expect(response.status).toBe(200);
     expect(response.body.token).toBeDefined();
+    expect(jwt.decode(response.body.token)).toMatchObject({ tokenVersion:0, role:'Customer' });
+  });
+  it('rejects a correctly signed token after the account role changes',async()=>{
+    const token=tokenFor('Admin');
+    User.findById.mockResolvedValue({ _id:productId, role:'Customer', tokenVersion:0 });
+    const response=await request(app).get('/api/extra/analytics/summary').set('Authorization',`Bearer ${token}`);
+    expect(response.status).toBe(401);
+    expect(response.body.message).toMatch(/Session expired/);
+    expect(Product.countDocuments).not.toHaveBeenCalled();
+  });
+  it('rejects a token after its user tokenVersion has been incremented',async()=>{
+    const token=tokenFor('Customer');
+    User.findById.mockResolvedValue({ _id:productId, role:'Customer', tokenVersion:1 });
+    const response=await request(app).get('/api/orders/my').set('Authorization',`Bearer ${token}`);
+    expect(response.status).toBe(401);
+    expect(response.body.message).toMatch(/Session expired/);
+  });
+  it('increments tokenVersion when a password reset succeeds',async()=>{
+    const password=await bcrypt.hash('OldPass123',4);
+    const account={_id:productId,role:'Customer',password,tokenVersion:4,save:jest.fn().mockResolvedValue(undefined)};
+    User.findOne.mockResolvedValue(account);
+    const payload={email:'shopper@example.com',role:'Customer',otp:'123456',newPassword:'NewPass123'};
+    Otp.findOne.mockResolvedValue({otpHash:otpHash(payload.otp,payload.email,payload.role,'reset')});
+    const response=await request(app).post('/api/auth/reset-password').send(payload);
+    expect(response.status).toBe(200);
+    expect(account.tokenVersion).toBe(5);
+    expect(account.save).toHaveBeenCalled();
+    expect(Otp.deleteMany).toHaveBeenCalledWith({email:payload.email,role:payload.role});
   });
   it('rejects an incorrect password',async()=>{
     User.findOne.mockResolvedValue({ password:await bcrypt.hash('StrongPass1',4) });
