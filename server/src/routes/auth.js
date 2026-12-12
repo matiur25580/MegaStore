@@ -33,7 +33,7 @@ router.post('/login',authRules.login,validate,async(req,res,next)=>{
   try{const{emailOrId,password,role}=req.body;const identifier=emailOrId.trim();
   const u=await User.findOne({$or:[{email:identifier.toLowerCase()},{uniqueId:identifier}],role});if(!u) return res.status(400).json({success:false,message:'Invalid credentials'});
   if(!await bcrypt.compare(password,u.password)) return res.status(400).json({success:false,message:'Invalid credentials'});
-  const token=jwt.sign({id:u._id,role:u.role,email:u.email},process.env.JWT_SECRET,{expiresIn:'7d'});
+  const token=jwt.sign({id:u._id,role:u.role,email:u.email,tokenVersion:u.tokenVersion||0},process.env.JWT_SECRET,{expiresIn:'7d'});
   res.json({success:true,message:'Login successful! Welcome back '+u.fullName,token,role:u.role,uniqueId:u.uniqueId,fullName:u.fullName,email:u.email});}catch(e){next(e)}
 });
 // Forgot Password
@@ -50,7 +50,7 @@ router.post('/reset-password',[body('email').isEmail().normalizeEmail(),body('ro
   const u=await User.findOne({email,role});
   if(!u)return res.status(400).json({success:false,message:'Invalid or expired OTP'});
   if(await bcrypt.compare(newPassword,u.password)) return res.status(400).json({success:false,message:'This is your current password. Please enter a different password'});
-  u.password=await bcrypt.hash(newPassword,10);await u.save();await Otp.deleteMany({email,role});
+  u.password=await bcrypt.hash(newPassword,10);u.tokenVersion=(u.tokenVersion||0)+1;await u.save();await Otp.deleteMany({email,role});
   res.json({success:true,message:'Password reset successful! Please login with new password'});}catch(e){next(e)}
 });
 module.exports=router;

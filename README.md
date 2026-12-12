@@ -545,3 +545,7 @@ This project is open source and available under the [MIT License](LICENSE).
 ---
 
 <p align="center">Built with MongoDB, Express, React & Node.js</p>
+
+
+### Session invalidation
+Protected API requests revalidate the JWT role and per-user token version against the current account record. Password resets and role changes revoke previously issued sessions; users must sign in again.
